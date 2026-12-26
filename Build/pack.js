@@ -1,0 +1,1 @@
+window.PACK={"Web.data": {"id": "af410a03", "parts": ["Web.data.0.bin", "Web.data.1.bin", "Web.data.2.bin", "Web.data.3.bin"], "size": 188658687, "sent": 166648322, "type": "application/octet-stream"}, "Web.wasm": {"id": "7788c745", "parts": ["Web.wasm.0.bin"], "size": 42965286, "sent": 11631793, "type": "application/wasm"}}

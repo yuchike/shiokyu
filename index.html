@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#3ca0ce">
+<title>汐浦急行</title>
+<link rel="icon" href="TemplateData/mark.png">
+<link rel="apple-touch-icon" href="TemplateData/mark.png">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #14181a; overscroll-behavior: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; font-family: "BIZ UDPGothic", "Hiragino Sans", "Noto Sans JP", "Meiryo", sans-serif; color: #1a1e20; }
+  #stage { position: fixed; inset: 0; }
+  #game { width: 100%; height: 100%; display: block; outline: none; background: #14181a; touch-action: none; }
+  /* the enamel board of a station */
+  #board { position: fixed; inset: 0; display: flex; flex-direction: column; background: #f4f4f0; }
+  #board::before { content: ""; height: clamp(10px, 2.4vh, 22px); background: #3ca0ce; border-bottom: clamp(3px, .8vh, 7px) solid #ecdeb4; box-sizing: content-box; }
+  #sign { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: clamp(18px, 6vh, 56px); padding: 0 max(7vw, env(safe-area-inset-left)); width: 100%; max-width: 1100px; margin: 0 auto; }
+  #name { display: flex; align-items: center; gap: clamp(14px, 2.4vw, 30px); }
+  #name img { width: clamp(56px, 15vh, 112px); height: auto; }
+  h1 { font-size: clamp(28px, 8.4vh, 62px); margin: 0; letter-spacing: .02em; line-height: 1.15; }
+  #name p { margin: .35em 0 0; font-size: clamp(13px, 3.2vh, 22px); color: #5c6464; }
+  #line { position: relative; height: clamp(58px, 15vh, 96px); }
+  #rail, #done { position: absolute; left: 0; top: 11px; height: 8px; width: 100%; background: #c9cdca; }
+  #done { background: #3ca0ce; width: 0; }
+  .stop { position: absolute; top: 0; width: 30px; height: 30px; margin-left: -15px; border-radius: 50%; background: #fff; border: 7px solid #3ca0ce; }
+  .stop span { position: absolute; top: 32px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: clamp(13px, 3.4vh, 21px); font-weight: bold; }
+  .stop:first-of-type span { left: -8px; transform: none; } .stop.last span { left: auto; right: -8px; transform: none; }
+  #train { position: absolute; top: 5px; left: 0; width: 20px; height: 20px; margin-left: -10px; border-radius: 50%; background: #ba2622; }
+  #foot { display: flex; align-items: center; gap: 24px; min-height: clamp(48px, 14vh, 84px); }
+  button { font: inherit; font-weight: bold; font-size: clamp(18px, 5vh, 32px); color: #fff; background: #1c1f20; border: 0; border-top: 1px solid #596062; padding: .55em 1.9em; cursor: pointer; }
+  button:active { background: #3ca0ce; } button:focus-visible { outline: 3px solid #3ca0ce; outline-offset: 3px; }
+  #say { font-size: clamp(13px, 3.4vh, 20px); color: #5c6464; line-height: 1.6; user-select: text; -webkit-user-select: text; }
+  #turn { display: none; position: fixed; inset: 0; background: #f4f4f0; align-items: center; justify-content: center; text-align: center; font-weight: bold; font-size: 22px; line-height: 1.9; }
+  @media (orientation: portrait) and (pointer: coarse) { #turn { display: flex; } }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="game" tabindex="-1"></canvas></div>
+<div id="board">
+  <div id="sign">
+    <div id="name"><img src="TemplateData/mark.png" alt=""><div><h1>汐浦急行電鉄</h1><p>本線　港橋 ― 汐浦　52.4 km・45駅</p></div></div>
+    <div id="line"><div id="rail"></div><div id="done"></div><div class="stop" style="left:0"><span>港橋</span></div><div class="stop" style="left:24%"><span>鳴瀬</span></div><div class="stop" style="left:54%"><span>田尻</span></div><div class="stop" style="left:73%"><span>三本杉</span></div><div class="stop last" style="left:100%"><span>汐浦</span></div><div id="train"></div></div>
+    <div id="foot"><button id="go">はじめる</button><div id="say"></div></div>
+  </div>
+</div>
+<div id="turn">スマホを横にしてね</div>
+<script src="Build/pack.js" onerror="window.PACK=null"></script>
+<script>
+  // big files lie on the server packed and in pieces: they are joined and unpacked while they come in
+  const plain = window.fetch.bind(window);
+  window.fetch = (u, o) => {
+    const k = window.PACK && window.PACK[String(u && u.url || u).split('?')[0].split('/').pop()]; if (!k) return plain(u, o);
+    let i = 0, from = null;
+    const all = new ReadableStream({ async pull(c) { for (;;) { if (!from) { if (i >= k.parts.length) { c.close(); return; } const r = await plain('Build/' + k.parts[i++] + '?' + k.id); if (!r.ok) throw new Error('通信エラー ' + r.status); from = r.body.getReader(); } const { done, value } = await from.read(); if (done) { from = null; continue; } c.enqueue(value); return; } } });
+    return Promise.resolve(new Response(all.pipeThrough(new DecompressionStream('gzip')), { status: 200, headers: { 'Content-Type': k.type, 'Content-Length': String(k.size) } }));
+  };
+  const el = id => document.getElementById(id), canvas = el('game'), phone = matchMedia('(pointer: coarse)').matches;
+  const config = {
+    arguments: [],
+    dataUrl: "Build/Web.data",
+    frameworkUrl: "Build/Web.framework.js",
+    codeUrl: "Build/Web.wasm",
+    streamingAssetsUrl: "StreamingAssets",
+    fullscreenElementID: "stage",
+    companyName: "Shiokyu",
+    productName: "汐浦急行",
+    productVersion: "0.1.0",
+    showBanner: (m, t) => { console.log('[page] ' + t + ' ' + m); if (t === 'error') stop(m); }
+  };
+  function stop(m) { el('board').style.display = 'flex'; el('go').style.display = 'none'; el('say').textContent = 'うごかせなかった… ' + m; }
+  function at(q) { const w = (100 * q).toFixed(1) + '%'; el('done').style.width = w; el('train').style.left = w; }
+  if (window.PACK) el('say').textContent = 'はじめに ' + Math.round(Object.values(window.PACK).reduce((a, k) => a + k.sent, 0) / 1048576) + 'MB よみこむよ。Wi-Fiがおすすめ';
+  document.addEventListener('contextmenu', e => e.preventDefault()); document.addEventListener('gesturestart', e => e.preventDefault());
+  el('go').onclick = async () => {
+    el('go').style.display = 'none'; el('say').textContent = 'よみこみ中';
+    if (phone && document.documentElement.requestFullscreen) { try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); } catch (e) { } }
+    if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => { });
+    const s = document.createElement('script'); s.src = "Build/Web.loader.js"; s.onerror = () => stop('通信を確かめて、もう一回ひらいてね');
+    s.onload = () => createUnityInstance(canvas, config, p => { at(p); if (p >= 0.9) el('say').textContent = 'もうすぐ'; }).then(g => { window.game = g; el('board').style.display = 'none'; canvas.focus(); }).catch(m => stop(m)); document.body.appendChild(s);
+  };
+</script>
+</body>
+</html>
