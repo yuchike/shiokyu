@@ -33,6 +33,7 @@
   button { font: inherit; font-weight: bold; font-size: clamp(18px, 5vh, 32px); color: #fff; background: #1c1f20; border: 0; border-top: 1px solid #596062; padding: .55em 1.9em; cursor: pointer; }
   button:active { background: #3ca0ce; } button:focus-visible { outline: 3px solid #3ca0ce; outline-offset: 3px; }
   #say { font-size: clamp(13px, 3.4vh, 20px); color: #5c6464; line-height: 1.6; user-select: text; -webkit-user-select: text; }
+  #inset { position: fixed; inset: 0; visibility: hidden; pointer-events: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   #turn { display: none; position: fixed; inset: 0; background: #f4f4f0; align-items: center; justify-content: center; text-align: center; font-weight: bold; font-size: 22px; line-height: 1.9; }
   @media (orientation: portrait) and (pointer: coarse) { #turn { display: flex; } }
 </style>
@@ -46,7 +47,8 @@
     <div id="foot"><button id="go">はじめる</button><div id="say"></div></div>
   </div>
 </div>
-<div id="turn">スマホを横にしてね</div>
+<div id="inset"></div>
+<div id="turn">スマホを横にしてね<br><small>回らないときは、画面の向きのロックを切ってね</small></div>
 <script src="Build/pack.js" onerror="window.PACK=null"></script>
 <script>
   // big files lie on the server packed and in pieces: they are joined and unpacked while they come in
@@ -57,29 +59,42 @@
     const all = new ReadableStream({ async pull(c) { for (;;) { if (!from) { if (i >= k.parts.length) { c.close(); return; } const r = await plain('Build/' + k.parts[i++] + '?' + k.id); if (!r.ok) throw new Error('通信エラー ' + r.status); from = r.body.getReader(); } const { done, value } = await from.read(); if (done) { from = null; continue; } c.enqueue(value); return; } } });
     return Promise.resolve(new Response(all.pipeThrough(new DecompressionStream('gzip')), { status: 200, headers: { 'Content-Type': k.type, 'Content-Length': String(k.size) } }));
   };
-  const el = id => document.getElementById(id), canvas = el('game'), phone = matchMedia('(pointer: coarse)').matches;
+  // every sound machine that is made is kept, so that a touch can wake it
+  const ears = []; for (const n of ['AudioContext', 'webkitAudioContext']) { const C = window[n]; if (C && !C.kept) { const K = class extends C { constructor(...a) { super(...a); ears.push(this); } }; K.kept = true; window[n] = K; } }
+  const wake = () => ears.forEach(c => { if (c.state !== 'running') c.resume().catch(() => { }); }), heard = () => ears.length > 0 && ears.every(c => c.state === 'running');
+  for (const n of ['pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(n, wake, { passive: true, capture: true }); document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+  const extra = parseFloat(new URLSearchParams(location.search).get('inset') || '0'); window.shioInset = i => { const s = getComputedStyle(document.getElementById('inset')), w = innerWidth, h = innerHeight; return [(parseFloat(s.paddingLeft) + extra) / w, parseFloat(s.paddingTop) / h, (parseFloat(s.paddingRight) + extra) / w, parseFloat(s.paddingBottom) * 0.6 / h][i] || 0; };
+  const el = id => document.getElementById(id), canvas = el('game'), phone = matchMedia('(pointer: coarse)').matches || new URLSearchParams(location.search).has('phone');
+  // which packing of pictures the chip reads: phones get files of their own
+  const chip = (() => { const g = document.createElement('canvas').getContext('webgl2'); if (!g) return {}; const r = { astc: !!g.getExtension('WEBGL_compressed_texture_astc'), dxt: !!g.getExtension('WEBGL_compressed_texture_s3tc') }; const x = g.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); return r; })();
+  const set = (new URLSearchParams(location.search).get('set') === 'Phone' || (phone || !chip.dxt) && chip.astc) && (!window.PACK || window.PACK['Phone.data']) ? 'Phone' : 'Web', file = n => 'Build/' + n.replace(/^[^.]+/, set); window.shioPhone = phone;
   const config = {
     arguments: [],
-    dataUrl: "Build/Web.data",
-    frameworkUrl: "Build/Web.framework.js",
-    codeUrl: "Build/Web.wasm",
+    dataUrl: file("Phone.data"),
+    frameworkUrl: file("Phone.framework.js"),
+    codeUrl: file("Phone.wasm"),
     streamingAssetsUrl: "StreamingAssets",
     fullscreenElementID: "stage",
     companyName: "Shiokyu",
     productName: "汐浦急行",
     productVersion: "0.1.0",
+    devicePixelRatio: phone ? Math.min(window.devicePixelRatio || 1, 1.75) : window.devicePixelRatio || 1,
     showBanner: (m, t) => { console.log('[page] ' + t + ' ' + m); if (t === 'error') stop(m); }
   };
   function stop(m) { el('board').style.display = 'flex'; el('go').style.display = 'none'; el('say').textContent = 'うごかせなかった… ' + m; }
   function at(q) { const w = (100 * q).toFixed(1) + '%'; el('done').style.width = w; el('train').style.left = w; }
-  if (window.PACK) el('say').textContent = 'はじめに ' + Math.round(Object.values(window.PACK).reduce((a, k) => a + k.sent, 0) / 1048576) + 'MB よみこむよ。Wi-Fiがおすすめ';
+  if (window.PACK) el('say').textContent = 'はじめに ' + Math.round(Object.entries(window.PACK).reduce((a, [n, k]) => a + (n.startsWith(set) ? k.sent : 0), 0) / 1048576) + 'MB よみこむよ。Wi-Fiがおすすめ';
+  // the page came back by itself while loading: the phone ran out of memory
+  const mark = v => { try { v ? sessionStorage.setItem('loading', '1') : sessionStorage.removeItem('loading'); } catch (e) { } }; let fell = false; try { fell = sessionStorage.getItem('loading') === '1'; } catch (e) { } mark(false);
+  if (fell) el('say').textContent = 'メモリが足りなくて、とちゅうで止まったみたい。ほかのアプリやタブを閉じて、もう一回ためしてね';
+  addEventListener('pagehide', () => mark(false));
   document.addEventListener('contextmenu', e => e.preventDefault()); document.addEventListener('gesturestart', e => e.preventDefault());
   el('go').onclick = async () => {
-    el('go').style.display = 'none'; el('say').textContent = 'よみこみ中';
+    el('go').style.display = 'none'; el('say').textContent = 'よみこみ中'; mark(true);
     if (phone && document.documentElement.requestFullscreen) { try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); } catch (e) { } }
     if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => { });
-    const s = document.createElement('script'); s.src = "Build/Web.loader.js"; s.onerror = () => stop('通信を確かめて、もう一回ひらいてね');
-    s.onload = () => createUnityInstance(canvas, config, p => { at(p); if (p >= 0.9) el('say').textContent = 'もうすぐ'; }).then(g => { window.game = g; el('board').style.display = 'none'; canvas.focus(); }).catch(m => stop(m)); document.body.appendChild(s);
+    const s = document.createElement('script'); s.src = file("Phone.loader.js"); s.onerror = () => stop('通信を確かめて、もう一回ひらいてね');
+    s.onload = () => createUnityInstance(canvas, config, p => { at(p); if (p >= 0.9) el('say').textContent = 'もうすぐ'; }).then(g => { window.game = g; setTimeout(() => mark(false), 20000); const go = () => { wake(); window.shioGo = true; el('board').style.display = 'none'; canvas.focus(); }; setTimeout(() => { if (heard()) { go(); return; } el('say').textContent = '準備できたよ。音が出るよ'; const b = el('go'); b.textContent = 'スタート'; b.style.display = ''; b.onclick = go; }, 350); }).catch(m => { mark(false); stop(m); }); document.body.appendChild(s);
   };
 </script>
 </body>
