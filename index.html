@@ -30,7 +30,7 @@
   .stop:first-of-type span { left: -8px; transform: none; } .stop.last span { left: auto; right: -8px; transform: none; }
   #train { position: absolute; top: 5px; left: 0; width: 20px; height: 20px; margin-left: -10px; border-radius: 50%; background: #ba2622; }
   #foot { display: flex; align-items: center; gap: 24px; min-height: clamp(48px, 14vh, 84px); }
-  button { font: inherit; font-weight: bold; font-size: clamp(18px, 5vh, 32px); color: #fff; background: #1c1f20; border: 0; border-top: 1px solid #596062; padding: .55em 1.9em; cursor: pointer; }
+  button { white-space: nowrap; flex-shrink: 0; font: inherit; font-weight: bold; font-size: clamp(18px, 5vh, 32px); color: #fff; background: #1c1f20; border: 0; border-top: 1px solid #596062; padding: .55em 1.9em; cursor: pointer; }
   button:active { background: #3ca0ce; } button:focus-visible { outline: 3px solid #3ca0ce; outline-offset: 3px; }
   #say { font-size: clamp(13px, 3.4vh, 20px); color: #5c6464; line-height: 1.6; user-select: text; -webkit-user-select: text; }
   #inset { position: fixed; inset: 0; visibility: hidden; pointer-events: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
@@ -51,23 +51,47 @@
 <div id="turn">スマホを横にしてね<br><small>回らないときは、画面の向きのロックを切ってね</small></div>
 <script src="Build/pack.js" onerror="window.PACK=null"></script>
 <script>
-  // big files lie on the server packed and in pieces: they are joined and unpacked while they come in
-  const plain = window.fetch.bind(window);
+  // What is this for a machine? Phones get files of their own; an iPhone lets a page have only so much memory, so there one thing is loaded after the other,
+  // the films are small ones, and the picture is not finer than it has to be. If the page fell once for want of memory, everything is taken one step lighter.
+  const ask = new URLSearchParams(location.search), keep = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { } return null; };
+  const ios = ask.has('ios') || /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1, phone = matchMedia('(pointer: coarse)').matches || ios || ask.has('phone');
+  let fell = false; try { fell = sessionStorage.getItem('loading') === '1'; } catch (e) { } if (fell) keep('light', '1');
+  const long = Math.max(screen.width, screen.height), light = phone && (keep('light') === '1' || ask.has('light') || (navigator.deviceMemory || 8) <= 3 || ios && long <= 736), small = phone && Math.min(screen.width, screen.height) < 700;
+  window.shioPhone = phone; window.shioLight = light;
+  // Chrome and Edge on phones: with the new way of waiting (JSPI) this Unity stumbles over the first touch (issue 28227). Without it the game runs as it does in Safari
+  if (phone || navigator.maxTouchPoints > 0) for (const n of ['Suspending', 'promising', 'SuspendError']) { try { delete WebAssembly[n]; } catch (e) { } }
+  // big files lie on the server packed and in pieces: they are joined and unpacked while they come in. A piece that has come once is kept, the next start is quick;
+  // if the line breaks, it goes on where it stopped
+  const plain = window.fetch.bind(window), PLACE = 'shiokyu-pieces', store = window.caches ? caches.open(PLACE).catch(() => null) : Promise.resolve(null), pause = t => new Promise(f => setTimeout(f, t));
+  let came = 0, first = null; const program = new Promise(f => first = f);
+  async function piece(name, id) {
+    const url = 'Build/' + name + '?' + id, c = await store; if (c) { const k = await c.match(url).catch(() => null); if (k && k.body) return { read: k.body.getReader(), url, got: 0, kept: true }; }
+    const w = await plain(url, { cache: 'no-store' }); if (!w.ok) throw new Error('通信エラー ' + w.status); if (c && !light) c.put(url, w.clone()).catch(() => { }); return { read: w.body.getReader(), url, got: 0 };
+  }
+  async function again(p) { for (let t = 0; ; t++) { await pause(600 * (t + 1)); try { const w = await plain(p.url, { cache: 'no-store', headers: p.got ? { Range: 'bytes=' + p.got + '-' } : {} }); if (!w.ok) throw new Error('通信エラー ' + w.status); let q = w.body.getReader(); if (p.got && w.status === 200) { let skip = p.got; while (skip > 0) { const { done, value } = await q.read(); if (done) throw new Error('とぎれた'); if (value.length > skip) { const rest = value.subarray(skip), old = q; let given = false; q = { read: () => given ? old.read() : (given = true, Promise.resolve({ done: false, value: rest })) }; skip = 0; } else skip -= value.length; } } p.read = q; return; } catch (e) { if (t >= 6) throw e; } } }
   window.fetch = (u, o) => {
-    const k = window.PACK && window.PACK[String(u && u.url || u).split('?')[0].split('/').pop()]; if (!k) return plain(u, o);
-    let i = 0, from = null;
-    const all = new ReadableStream({ async pull(c) { for (;;) { if (!from) { if (i >= k.parts.length) { c.close(); return; } const r = await plain('Build/' + k.parts[i++] + '?' + k.id); if (!r.ok) throw new Error('通信エラー ' + r.status); from = r.body.getReader(); } const { done, value } = await from.read(); if (done) { from = null; continue; } c.enqueue(value); return; } } });
+    const file = String(u && u.url || u).split('?')[0].split('/').pop(), k = window.PACK && window.PACK[file]; if (!k) return plain(u, o);
+    const code = file.endsWith('.wasm'); let i = 0, p = null, ready = false;
+    const all = new ReadableStream({ async pull(c) {
+      if (!ready) { ready = true; if (ios && !code) await Promise.race([program, pause(60000)]); }
+      for (;;) {
+        if (!p) { if (i >= k.parts.length) { if (code) first(); c.close(); return; } let t = 0; for (;;) { try { p = await piece(k.parts[i], k.id); break; } catch (e) { if (t++ >= 6) throw e; say2('通信が切れたみたい。つなぎなおしてるよ'); await pause(800 * t); } } i++; }
+        let v; try { v = await p.read.read(); } catch (e) { say2('通信が切れたみたい。つづきから読みこむよ'); if (p.kept) { const c2 = await store; c2 && c2.delete(p.url); } await again(p); continue; }
+        if (v.done) { p = null; continue; } p.got += v.value.length; came += v.value.length; c.enqueue(v.value); return;
+      } } }, { highWaterMark: 1 });
     return Promise.resolve(new Response(all.pipeThrough(new DecompressionStream('gzip')), { status: 200, headers: { 'Content-Type': k.type, 'Content-Length': String(k.size) } }));
   };
+  // pieces of older versions are thrown away
+  store.then(async c => { if (!c || !window.PACK) return; const now = new Set(); for (const k of Object.values(window.PACK)) for (const n of k.parts) now.add('Build/' + n + '?' + k.id); for (const q of await c.keys()) if (![...now].some(n => q.url.endsWith(n))) c.delete(q); }).catch(() => { });
   // every sound machine that is made is kept, so that a touch can wake it
   const ears = []; for (const n of ['AudioContext', 'webkitAudioContext']) { const C = window[n]; if (C && !C.kept) { const K = class extends C { constructor(...a) { super(...a); ears.push(this); } }; K.kept = true; window[n] = K; } }
   const wake = () => ears.forEach(c => { if (c.state !== 'running') c.resume().catch(() => { }); }), heard = () => ears.length > 0 && ears.every(c => c.state === 'running');
   for (const n of ['pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(n, wake, { passive: true, capture: true }); document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
   const extra = parseFloat(new URLSearchParams(location.search).get('inset') || '0'); window.shioInset = i => { const s = getComputedStyle(document.getElementById('inset')), w = innerWidth, h = innerHeight; return [(parseFloat(s.paddingLeft) + extra) / w, parseFloat(s.paddingTop) / h, (parseFloat(s.paddingRight) + extra) / w, parseFloat(s.paddingBottom) * 0.6 / h][i] || 0; };
-  const el = id => document.getElementById(id), canvas = el('game'), phone = matchMedia('(pointer: coarse)').matches || new URLSearchParams(location.search).has('phone');
+  const el = id => document.getElementById(id), canvas = el('game'); function say2(m) { el('say').textContent = m; }
   // which packing of pictures the chip reads: phones get files of their own
   const chip = (() => { const g = document.createElement('canvas').getContext('webgl2'); if (!g) return {}; const r = { astc: !!g.getExtension('WEBGL_compressed_texture_astc'), dxt: !!g.getExtension('WEBGL_compressed_texture_s3tc') }; const x = g.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); return r; })();
-  const set = (new URLSearchParams(location.search).get('set') === 'Phone' || (phone || !chip.dxt) && chip.astc) && (!window.PACK || window.PACK['Phone.data']) ? 'Phone' : 'Web', file = n => 'Build/' + n.replace(/^[^.]+/, set); window.shioPhone = phone;
+  const set = (new URLSearchParams(location.search).get('set') === 'Phone' || (phone || !chip.dxt) && chip.astc) && (!window.PACK || window.PACK['Phone.data']) ? 'Phone' : 'Web', file = n => 'Build/' + n.replace(/^[^.]+/, set); 
   const config = {
     arguments: [],
     dataUrl: file("Phone.data"),
@@ -78,23 +102,26 @@
     companyName: "Shiokyu",
     productName: "汐浦急行",
     productVersion: "0.1.0",
-    devicePixelRatio: phone ? Math.min(window.devicePixelRatio || 1, 1.75) : window.devicePixelRatio || 1,
+    devicePixelRatio: phone ? Math.min(window.devicePixelRatio || 1, light ? 1 : small ? ios ? 1.6 : 1.75 : 1.4) : window.devicePixelRatio || 1,
+    cacheControl: () => 'no-store', /* the pieces are kept packed, not a second time unpacked */
     showBanner: (m, t) => { console.log('[page] ' + t + ' ' + m); if (t === 'error') stop(m); }
   };
   function stop(m) { el('board').style.display = 'flex'; el('go').style.display = 'none'; el('say').textContent = 'うごかせなかった… ' + m; }
   function at(q) { const w = (100 * q).toFixed(1) + '%'; el('done').style.width = w; el('train').style.left = w; }
-  if (window.PACK) el('say').textContent = 'はじめに ' + Math.round(Object.entries(window.PACK).reduce((a, [n, k]) => a + (n.startsWith(set) ? k.sent : 0), 0) / 1048576) + 'MB よみこむよ。Wi-Fiがおすすめ';
+  const total = window.PACK ? Object.entries(window.PACK).reduce((a, [n, k]) => a + (n.startsWith(set) ? k.sent : 0), 0) : 0, mb = b => Math.round(b / 1048576);
+  const kind = /iPhone/.test(navigator.userAgent) ? 'iPhone用に ' : /iPad/.test(navigator.userAgent) || ios ? 'iPad用に ' : phone ? 'スマホ用に ' : 'はじめに ', home = ios && !navigator.standalone && !matchMedia('(display-mode: standalone)').matches ? '。共有ボタンから「ホーム画面に追加」すると、全画面になるよ' : '';
+  if (total) { say2(kind + mb(total) + 'MB よみこむよ。Wi-Fiがおすすめ' + home); store.then(async c => { if (!c) return; let have = 0; for (const [n, k] of Object.entries(window.PACK)) if (n.startsWith(set)) for (const q of k.parts) if (await c.match('Build/' + q + '?' + k.id)) have++; const all = Object.entries(window.PACK).reduce((a, [n, k]) => a + (n.startsWith(set) ? k.parts.length : 0), 0); if (have >= all && !fell) say2('前に読みこんだ分があるから、すぐ始められるよ' + home); }).catch(() => { }); }
   // the page came back by itself while loading: the phone ran out of memory
-  const mark = v => { try { v ? sessionStorage.setItem('loading', '1') : sessionStorage.removeItem('loading'); } catch (e) { } }; let fell = false; try { fell = sessionStorage.getItem('loading') === '1'; } catch (e) { } mark(false);
-  if (fell) el('say').textContent = 'メモリが足りなくて、とちゅうで止まったみたい。ほかのアプリやタブを閉じて、もう一回ためしてね';
+  const mark = v => { try { v ? sessionStorage.setItem('loading', '1') : sessionStorage.removeItem('loading'); } catch (e) { } }; mark(false);
+  if (fell) el('say').textContent = 'メモリが足りなくて、とちゅうで止まったみたい。軽い設定にしたから、もう一回ためしてね。ほかのアプリやタブは閉じておくといいよ';
   addEventListener('pagehide', () => mark(false));
   document.addEventListener('contextmenu', e => e.preventDefault()); document.addEventListener('gesturestart', e => e.preventDefault());
   el('go').onclick = async () => {
-    el('go').style.display = 'none'; el('say').textContent = 'よみこみ中'; mark(true);
-    if (phone && document.documentElement.requestFullscreen) { try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); } catch (e) { } }
+    el('go').style.display = 'none'; say2('よみこみ中'); mark(true); const tick = setInterval(() => { if (!total || !came) return; if (came < total * 0.995) say2('よみこみ中　' + mb(came) + ' / ' + mb(total) + 'MB'); else { say2('もうすぐ'); clearInterval(tick); } }, 500);
+    if (phone && document.documentElement.requestFullscreen) { const full = (async () => { try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); } catch (e) { } })(); await Promise.race([full, pause(1200)]); }
     if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => { });
     const s = document.createElement('script'); s.src = file("Phone.loader.js"); s.onerror = () => stop('通信を確かめて、もう一回ひらいてね');
-    s.onload = () => createUnityInstance(canvas, config, p => { at(p); if (p >= 0.9) el('say').textContent = 'もうすぐ'; }).then(g => { window.game = g; setTimeout(() => mark(false), 20000); const go = () => { wake(); window.shioGo = true; el('board').style.display = 'none'; canvas.focus(); }; setTimeout(() => { if (heard()) { go(); return; } el('say').textContent = '準備できたよ。音が出るよ'; const b = el('go'); b.textContent = 'スタート'; b.style.display = ''; b.onclick = go; }, 350); }).catch(m => { mark(false); stop(m); }); document.body.appendChild(s);
+    s.onload = () => createUnityInstance(canvas, config, p => at(total ? Math.max(0.92 * Math.min(1, came / total), p >= 0.9 ? 0.92 + (p - 0.9) * 0.8 : 0) : p)).then(g => { window.game = g; clearInterval(tick); setTimeout(() => mark(false), 60000); const go = () => { wake(); window.shioGo = true; el('board').style.display = 'none'; canvas.focus(); }; setTimeout(() => { if (heard()) { go(); return; } el('say').textContent = '準備できたよ。音が出るよ'; const b = el('go'); b.textContent = 'スタート'; b.style.display = ''; b.onclick = go; }, 350); }).catch(m => { mark(false); stop(m); }); document.body.appendChild(s);
   };
 </script>
 </body>

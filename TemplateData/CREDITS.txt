@@ -2,12 +2,12 @@
 
 このゲームはお金をもらわない、趣味の作品です。会社・路線・駅・車両は架空のものです。
 
-1000系の走行音　BVE Workshop「東急8500系 モーター音」（クリエイティブ・コモンズ 表示-非営利 2.1 日本）
+3000系の走行音　BVE Workshop「東急8500系 モーター音」（クリエイティブ・コモンズ 表示-非営利 2.1 日本）
 　https://creativecommons.org/licenses/by-nc/2.1/jp/　長さと音量を調整して使用
-ブザー、ブレーキの空気の音、1000系のドアの音　PM's BVE Web
+ブザー、ブレーキの空気の音、3000系のドアの音　PM's BVE Web
 レールの継ぎ目の音　Cassiopeia sweet「Rail Joint sound OER MSE」（パブリックドメイン、Wikimedia Commons）
 踏切の音　オリジナル
-2000系のドアの音　E233系の録音
+6050系のドアの音　E233系の録音
 日本語の放送　VOICEVOX:No.7　VOICEVOX:青山龍星　VOICEVOX:玄野武宏
 英語の放送　Kokoro-82M（Apache License 2.0）
 曲の楽器の音　GeneralUser GS（S. Christian Collins）
